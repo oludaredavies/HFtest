@@ -1,0 +1,170 @@
+// Fleet Management pipeline "site_tier", one for every site tier VM. Matchers: group="site-tier-kit",
+// role="site-tier". Written once: a new site adds no pipeline.
+// Collects on the VM, then writes every series, log line and span twice: to the site's own Mimir,
+// Loki and Tempo on this VM (works with no internet) and to Grafana Cloud (queued while the WAN is
+// down, sent on reconnect). The "site" label comes from the collector's own attribute.
+// Add your own sources here (SNMP, PLC gateways, exporters) and forward them the same way.
+
+prometheus.exporter.unix "host" {
+	textfile {
+		directory = "/var/lib/site-sync" // site-sync health: last successful pull from Cloud
+	}
+}
+
+discovery.relabel "host" {
+	targets = prometheus.exporter.unix.host.targets
+
+	rule {
+		target_label = "job"
+		replacement  = "integrations/node_exporter"
+	}
+
+	rule {
+		target_label = "instance"
+		replacement  = constants.hostname
+	}
+}
+
+prometheus.scrape "host" {
+	targets         = discovery.relabel.host.output
+	scrape_interval = "15s"
+	forward_to      = [prometheus.relabel.site.receiver]
+}
+
+prometheus.relabel "site" {
+	rule {
+		target_label = "site"
+		replacement  = argument.attributes.value["site"]
+	}
+
+	rule {
+		target_label = "role"
+		replacement  = "site-tier"
+	}
+	forward_to = [prometheus.remote_write.dual.receiver]
+}
+
+prometheus.remote_write "dual" {
+	endpoint {
+		name = "site"
+		url  = "http://127.0.0.1:9009/api/v1/push" // site Mimir
+	}
+
+	endpoint {
+		name = "cloud"
+		url  = sys.env("PROM_URL")
+
+		basic_auth {
+			username = sys.env("PROM_USER")
+			password = sys.env("GCLOUD_RW_API_KEY")
+		}
+	}
+}
+
+// The VM's own systemd journal, as a sample log source.
+loki.relabel "journal" {
+	forward_to = []
+
+	rule {
+		source_labels = ["__journal__systemd_unit"]
+		target_label  = "unit"
+	}
+}
+
+loki.source.journal "vm" {
+	max_age       = "12h"
+	relabel_rules = loki.relabel.journal.rules
+	labels        = {job = "site/journal", instance = constants.hostname}
+	forward_to    = [loki.process.site.receiver]
+}
+
+loki.process "site" {
+	stage.static_labels {
+		values = {
+			site = argument.attributes.value["site"],
+		}
+	}
+	forward_to = [loki.write.dual.receiver]
+}
+
+loki.write "dual" {
+	endpoint {
+		name = "site"
+		url  = "http://127.0.0.1:3100/loki/api/v1/push" // site Loki
+	}
+
+	endpoint {
+		name = "cloud"
+		url  = sys.env("LOKI_URL")
+
+		basic_auth {
+			username = sys.env("LOKI_USER")
+			password = sys.env("GCLOUD_RW_API_KEY")
+		}
+	}
+}
+
+// Traces: applications on the site send OTLP to this Alloy (4317 gRPC, 4318 HTTP).
+otelcol.receiver.otlp "site" {
+	grpc {
+		endpoint = "0.0.0.0:4317"
+	}
+
+	http {
+		endpoint = "0.0.0.0:4318"
+	}
+
+	output {
+		traces = [otelcol.processor.transform.site.input]
+	}
+}
+
+otelcol.processor.transform "site" {
+	error_mode = "ignore"
+
+	trace_statements {
+		context    = "resource"
+		statements = [
+			"set(attributes[\"site\"], \"" + argument.attributes.value["site"] + "\")",
+		]
+	}
+
+	output {
+		traces = [otelcol.processor.batch.site.input]
+	}
+}
+
+otelcol.processor.batch "site" {
+	output {
+		traces = [otelcol.exporter.otlp.site_tempo.input, otelcol.exporter.otlphttp.cloud.input]
+	}
+}
+
+otelcol.exporter.otlp "site_tempo" {
+	client {
+		endpoint = "127.0.0.1:4417" // site Tempo
+		tls {
+			insecure = true
+		}
+	}
+}
+
+otelcol.auth.basic "cloud" {
+	username = sys.env("OTLP_USER")
+	password = sys.env("GCLOUD_RW_API_KEY")
+}
+
+otelcol.exporter.otlphttp "cloud" {
+	client {
+		endpoint = sys.env("OTLP_URL")
+		auth     = otelcol.auth.basic.cloud.handler
+	}
+
+	retry_on_failure {
+		max_elapsed_time = "0s" // keep retrying through a WAN cut; the queue holds the spans
+	}
+
+	sending_queue {
+		queue_size = 20000
+	}
+}

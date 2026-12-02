@@ -1,0 +1,85 @@
+# Site tier Mimir: monolithic, one process, local filesystem, no object store, 30-day retention.
+# Metrics store, ruler (evaluates the site's alert rules) and Alertmanager (routes them to SMS).
+# site-sync loads the rules and the Alertmanager config from Grafana Cloud through Mimir's API.
+target: all,alertmanager
+multitenancy_enabled: false
+
+server:
+  http_listen_address: 127.0.0.1   # API only on this VM: site staff reach the local Grafana, not this
+  http_listen_port: 9009
+  grpc_listen_address: 127.0.0.1
+  grpc_listen_port: 9097
+  log_level: warn
+
+common:
+  storage:
+    backend: filesystem
+    filesystem:
+      dir: /var/lib/mimir/data
+
+blocks_storage:
+  storage_prefix: blocks
+  tsdb:
+    dir: /var/lib/mimir/tsdb
+  bucket_store:
+    sync_dir: /var/lib/mimir/tsdb-sync
+
+ingester:
+  ring:
+    replication_factor: 1
+    instance_addr: 127.0.0.1
+    kvstore: {store: inmemory}
+distributor:
+  ring:
+    instance_addr: 127.0.0.1
+    kvstore: {store: inmemory}
+store_gateway:
+  sharding_ring:
+    replication_factor: 1
+    instance_addr: 127.0.0.1
+    kvstore: {store: inmemory}
+compactor:
+  data_dir: /var/lib/mimir/compactor
+  sharding_ring:
+    instance_addr: 127.0.0.1
+    kvstore: {store: inmemory}
+
+frontend:
+  address: 127.0.0.1             # otherwise it advertises the VM's LAN address, which the 127.0.0.1-only gRPC refuses
+
+ruler:
+  enable_api: true
+  rule_path: /var/lib/mimir/ruler
+  alertmanager_url: http://127.0.0.1:9009/alertmanager
+  poll_interval: 30s
+  ring:
+    instance_addr: 127.0.0.1
+    kvstore: {store: inmemory}
+ruler_storage:
+  storage_prefix: ruler
+
+alertmanager:
+  enable_api: true
+  data_dir: /var/lib/mimir/alertmanager
+  external_url: http://127.0.0.1:9009/alertmanager
+  sharding_ring:
+    replication_factor: 1
+    instance_addr: 127.0.0.1
+    kvstore: {store: inmemory}
+alertmanager_storage:
+  storage_prefix: alertmanager
+
+limits:
+  compactor_blocks_retention_period: 30d   # blocks older than 30 days are deleted by the compactor
+  ruler_evaluation_delay_duration: 0s      # default 1m makes every alert a minute late; data is local, no need
+  ruler_max_rules_per_rule_group: 50
+  max_global_series_per_user: 500000
+
+activity_tracker:
+  filepath: /var/lib/mimir/metrics-activity.log
+
+memberlist:
+  bind_addr: [127.0.0.1]
+
+usage_stats:
+  enabled: false

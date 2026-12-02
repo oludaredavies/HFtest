@@ -1,0 +1,56 @@
+# Site Alertmanager, lab config.
+# Three local SMS routes (a site uses ONE of them) plus Grafana Cloud IRM.
+# Local routes need only the site LAN. IRM needs the WAN; Alertmanager retries it on reconnect.
+# Secrets are files written at container start from env, never in this file:
+#   /tmp/irm_url        IRM Alertmanager integration URL
+#   /tmp/adapter_token  bearer token shared with the SMSEagle adapter
+global:
+  resolve_timeout: 5m
+  smtp_smarthost: mailpit:1025          # real site: <smseagle-ip>:25
+  smtp_from: alertmanager@site-a.example.local
+  smtp_require_tls: false
+
+route:
+  receiver: sms-native
+  group_by: [alertname, site]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 4h
+  routes:
+    - receiver: sms-native              # Route 1: SMSEagle official adapter
+      continue: true
+    - receiver: sms-adapter             # Route 2: adapter.py in this folder (stdlib Python)
+      continue: true
+    - receiver: sms-email               # Route 3: SMSEagle email-to-SMS
+      continue: true
+    - receiver: cloud-irm               # Grafana Cloud IRM, when the WAN is up
+
+receivers:
+  - name: sms-native
+    webhook_configs:
+      - url: http://smseagle-adapter:8080/alert
+        send_resolved: true
+        max_alerts: 0
+        http_config:
+          authorization:
+            type: Bearer
+            credentials_file: /tmp/adapter_token
+
+  - name: sms-adapter
+    webhook_configs:
+      - url: http://sms-adapter:9095/alert
+        send_resolved: true
+
+  - name: sms-email
+    email_configs:
+      - to: 4512345678@192.0.2.10       # PHONE_NUMBER@IP_ADDRESS_OF_SMSEAGLE
+        send_resolved: true
+        headers:
+          Subject: '{{ .Status | toUpper }} {{ .CommonLabels.alertname }}'
+        html: ''
+        text: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }} site={{ .CommonLabels.site }} {{ .CommonAnnotations.summary }}'
+
+  - name: cloud-irm
+    webhook_configs:
+      - url_file: /tmp/irm_url
+        send_resolved: true

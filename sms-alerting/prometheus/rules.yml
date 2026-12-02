@@ -1,0 +1,15 @@
+groups:
+  - name: site
+    rules:
+      - alert: SiteSMSPathTest
+        expr: vector(1)
+        labels: {site: site-a, severity: warning}
+        annotations: {summary: "Site A: SMS path test"}
+      - alert: SiteWANDown
+        expr: up{job="wan_gateway"} == 0
+        labels: {severity: critical}
+        annotations: {summary: "Site A: WAN down"}
+      - alert: SiteUPSOnBattery
+        expr: site_ups_on_battery == 1
+        labels: {severity: critical}
+        annotations: {summary: "Site A: UPS on battery"}

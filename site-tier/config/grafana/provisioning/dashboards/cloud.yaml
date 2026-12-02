@@ -1,0 +1,15 @@
+# Dashboards from Grafana Cloud (the site's dashboard folder in Cloud), pulled by site-sync into
+# /var/lib/grafana/dashboards/cloud and loaded from there into the "From Cloud" folder. They stay
+# Cloud-owned: the site admin can edit one, and site-sync puts it back to the Cloud version on its
+# next pull (every 30 s). The site's own work goes in the "Local" folder, which site-sync never touches.
+apiVersion: 1
+providers:
+  - name: grafana-cloud
+    folder: "From Cloud"
+    folderUid: from-cloud
+    type: file
+    disableDeletion: true
+    allowUiUpdates: true
+    updateIntervalSeconds: 5
+    options:
+      path: /var/lib/grafana/dashboards/cloud

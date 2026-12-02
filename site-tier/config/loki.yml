@@ -1,0 +1,64 @@
+# Site tier Loki: monolithic, filesystem storage, no object store, 30-day retention.
+# Its ruler evaluates the site's log alert rules, which site-sync loads from Grafana Cloud
+# through Loki's ruler API, and sends alerts to the site Alertmanager inside Mimir.
+auth_enabled: false
+
+server:
+  http_listen_address: 127.0.0.1   # API only on this VM: site staff reach the local Grafana, not this
+  http_listen_port: 3100
+  grpc_listen_address: 127.0.0.1
+  grpc_listen_port: 9096
+  log_level: warn
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /var/lib/loki
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+
+storage_config:
+  use_thanos_objstore: true       # the storage client that also gives the ruler a writable API store
+  object_store:
+    filesystem:
+      dir: /var/lib/loki/chunks
+
+schema_config:
+  configs:
+    - from: 2024-01-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+limits_config:
+  retention_period: 720h          # 30 days; the compactor deletes older chunks
+
+compactor:
+  working_directory: /var/lib/loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+
+ruler_storage:
+  backend: filesystem
+  filesystem:
+    dir: /var/lib/loki/ruler
+
+ruler:
+  rule_path: /var/lib/loki/rules-temp
+  alertmanager_url: http://127.0.0.1:9009/alertmanager
+  enable_alertmanager_v2: true
+  enable_api: true
+  poll_interval: 30s
+  external_labels:
+    site: "@SITE@"
+    tier: site
+  ring:
+    kvstore:
+      store: inmemory
+
+analytics:
+  reporting_enabled: false

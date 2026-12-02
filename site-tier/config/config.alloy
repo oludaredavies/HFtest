@@ -1,0 +1,20 @@
+// Bootstrap for the site tier VM's Alloy. Registers with Grafana Cloud Fleet Management, which sends
+// the real pipeline (config/pipeline.alloy): collect, then write to the site tier and to Grafana Cloud.
+// Values come from /etc/default/alloy, written once by install.sh.
+
+remotecfg {
+	url            = sys.env("FM_URL")
+	id             = constants.hostname
+	poll_frequency = "60s"
+	attributes     = {
+		"os"    = constants.os,
+		"site"  = sys.env("ALLOY_SITE"),
+		"role"  = "site-tier",
+		"group" = "site-tier-kit",
+	}
+
+	basic_auth {
+		username = sys.env("FM_USER")
+		password = sys.env("GCLOUD_RW_API_KEY")
+	}
+}

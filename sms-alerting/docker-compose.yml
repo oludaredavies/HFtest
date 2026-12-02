@@ -1,0 +1,88 @@
+# Site SMS alerting lab. Start with ./up.sh, which creates the lab tokens in .env (never committed).
+# "site" is internal (the factory LAN, no route out). "wan" is the only way out.
+# WAN cut: ./wan-cut.sh, restore: ./wan-restore.sh, full test: ./test.sh.
+name: sms-lab
+
+networks:
+  site:
+    name: sms-lab-site
+    internal: true
+  wan:
+    name: sms-lab-wan
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.5.4
+    container_name: sms-lab-prom
+    mem_limit: 200m
+    networks: [site, wan]
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+    ports: ["127.0.0.1:29090:9090"]
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    container_name: sms-lab-am
+    mem_limit: 100m
+    networks:
+      site: {aliases: [am-site]}   # Prometheus uses this name, so it never routes via "wan"
+      wan: {}
+    environment:
+      IRM_URL: ${IRM_URL:-http://irm-not-configured.invalid/}
+      ADAPTER_WEBHOOK_TOKEN: ${ADAPTER_WEBHOOK_TOKEN:?run ./up.sh}
+    entrypoint: ["/bin/sh", "-c", "printf %s \"$$IRM_URL\" > /tmp/irm_url; printf %s \"$$ADAPTER_WEBHOOK_TOKEN\" > /tmp/adapter_token; exec /bin/alertmanager --config.file=/etc/alertmanager/alertmanager.yml --storage.path=/alertmanager"]
+    volumes:
+      - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports: ["127.0.0.1:29093:9093"]
+
+  smseagle:                      # mock SMSEagle device, API v2 shape
+    image: python:3.12-slim
+    container_name: sms-lab-gateway
+    mem_limit: 64m
+    networks: [site]
+    environment: {MOCK_TOKEN: "${MOCK_TOKEN:?run ./up.sh}", ROLE: site, PYTHONUNBUFFERED: "1"}
+    command: ["python", "/mock/mock_smseagle.py", "8000"]
+    volumes: ["./mock:/mock:ro", "./state:/state:ro"]
+
+  wan-gw:                        # something only reachable over the WAN
+    image: python:3.12-slim
+    container_name: sms-lab-wangw
+    mem_limit: 64m
+    networks: [wan]
+    environment: {ROLE: wan}
+    command: ["python", "/mock/mock_smseagle.py", "8000"]
+    volumes: ["./mock:/mock:ro"]
+
+  smseagle-adapter:              # Route 1: SMSEagle's official adapter, built from its GitHub repo at a pinned commit
+    build: https://github.com/smseagle/alertmanager-sms-calls.git#9d1c67deb8081d5a44723f854da54c436f3959ec
+    image: smseagle-adapter:9d1c67d
+    container_name: sms-lab-native
+    mem_limit: 128m
+    networks: [site]
+    environment:
+      SMSEAGLE_URL: http://smseagle:8000
+      SMSEAGLE_TOKEN: ${MOCK_TOKEN:?run ./up.sh}
+      SMSEAGLE_VERIFY_TLS: "false"
+      ADAPTER_WEBHOOK_TOKEN: ${ADAPTER_WEBHOOK_TOKEN:?run ./up.sh}
+      SMSEAGLE_DEFAULT_RECIPIENTS: "+4512345678"
+      MESSAGE_MODE: one_per_alert
+      ESCALATE_CALL_SEVERITIES: ""
+
+  sms-adapter:                   # Route 2: adapter.py
+    image: python:3.12-slim
+    container_name: sms-lab-adapter
+    mem_limit: 64m
+    networks: [site]
+    environment:
+      SMSEAGLE_URL: http://smseagle:8000
+      SMSEAGLE_TOKEN: ${MOCK_TOKEN:?run ./up.sh}
+      SMS_TO: "+4512345678,+4587654321"
+      PYTHONUNBUFFERED: "1"
+    command: ["python", "/app/adapter.py"]
+    volumes: ["./adapter.py:/app/adapter.py:ro"]
+
+  mailpit:                       # Route 3: SMTP sink standing in for SMSEagle's email-to-SMS
+    image: axllent/mailpit:v1.27
+    container_name: sms-lab-mailpit
+    mem_limit: 64m
+    networks: [site]

@@ -1,0 +1,39 @@
+# Site tier Tempo: monolithic, local disk, no object store, 30-day retention.
+server:
+  http_listen_address: 127.0.0.1   # API only on this VM: site staff reach the local Grafana, not this
+  http_listen_port: 3200
+  grpc_listen_address: 127.0.0.1
+  grpc_listen_port: 9098
+  log_level: warn
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc: {endpoint: 127.0.0.1:4417}
+        http: {endpoint: 127.0.0.1:4418}
+
+storage:
+  trace:
+    backend: local
+    local: {path: /var/lib/tempo/blocks}
+    wal: {path: /var/lib/tempo/wal}
+
+live_store:
+  wal: {path: /var/lib/tempo/live-store/traces}
+  shutdown_marker_dir: /var/lib/tempo/live-store/shutdown-marker
+block_builder:
+  wal: {path: /var/lib/tempo/block-builder/traces}
+
+backend_scheduler:
+  local_work_path: /var/lib/tempo/scheduler
+  provider:
+    compaction:
+      compaction:
+        block_retention: 720h               # traces older than 30 days are deleted
+backend_worker:
+  compaction:
+    block_retention: 720h
+
+usage_report:
+  reporting_enabled: false

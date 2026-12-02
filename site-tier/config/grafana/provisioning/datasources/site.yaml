@@ -1,0 +1,49 @@
+# Local Grafana data sources: the site's own Mimir, Loki, Tempo and Alertmanager.
+# The uids match Grafana Cloud's built-in data sources, so dashboards pulled from Cloud
+# run here unchanged. editable: false, so nobody on site can change them.
+apiVersion: 1
+prune: true
+datasources:
+  - name: Site metrics (Mimir)
+    uid: grafanacloud-prom
+    type: prometheus
+    access: proxy
+    url: http://127.0.0.1:9009/prometheus
+    isDefault: true
+    editable: false
+    jsonData:
+      prometheusType: Mimir
+      manageAlerts: false
+      timeInterval: 15s
+  - name: Site logs (Loki)
+    uid: grafanacloud-logs
+    type: loki
+    access: proxy
+    url: http://127.0.0.1:3100
+    editable: false
+    jsonData:
+      manageAlerts: false
+      derivedFields:
+        - name: trace_id
+          matcherRegex: "trace_id=(\\w+)"
+          url: "$${__value.raw}"
+          datasourceUid: grafanacloud-traces
+  - name: Site traces (Tempo)
+    uid: grafanacloud-traces
+    type: tempo
+    access: proxy
+    url: http://127.0.0.1:3200
+    editable: false
+    jsonData:
+      tracesToLogsV2:
+        datasourceUid: grafanacloud-logs
+        filterByTraceID: true
+  - name: Site alerts (Alertmanager)
+    uid: site-alertmanager
+    type: alertmanager
+    access: proxy
+    url: http://127.0.0.1:9009/
+    editable: false
+    jsonData:
+      implementation: mimir
+      handleGrafanaManagedAlerts: false

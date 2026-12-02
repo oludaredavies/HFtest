@@ -1,0 +1,68 @@
+// Fleet Management pipeline "<ORG>_linux_hosts". Matchers: os="linux", org="<ORG>".
+// fleet-pipelines.py fills the four <...> values from your environment; to paste it in the
+// Fleet Management UI instead, replace them with your stack's Prometheus and Loki details
+// (grafana.com > your stack).
+
+prometheus.exporter.unix "host" { }
+
+discovery.relabel "host" {
+	targets = prometheus.exporter.unix.host.targets
+
+	rule {
+		target_label = "job"
+		replacement  = "integrations/node_exporter"
+	}
+
+	rule {
+		target_label = "instance"
+		replacement  = constants.hostname
+	}
+
+	rule {
+		target_label = "site"
+		replacement  = argument.attributes.value["site"]
+	}
+}
+
+prometheus.scrape "host" {
+	targets         = discovery.relabel.host.output
+	scrape_interval = "60s"
+	forward_to      = [prometheus.remote_write.cloud.receiver]
+}
+
+prometheus.remote_write "cloud" {
+	endpoint {
+		url = "<PROMETHEUS_REMOTE_WRITE_URL>"
+
+		basic_auth {
+			username = "<PROMETHEUS_USER_ID>"
+			password = sys.env("GCLOUD_RW_API_KEY")
+		}
+	}
+}
+
+loki.source.journal "host" {
+	forward_to = [loki.process.journal.receiver]
+}
+
+loki.process "journal" {
+	stage.static_labels {
+		values = {
+			job      = "integrations/node_exporter",
+			instance = constants.hostname,
+			site     = argument.attributes.value["site"],
+		}
+	}
+	forward_to = [loki.write.cloud.receiver]
+}
+
+loki.write "cloud" {
+	endpoint {
+		url = "<LOKI_PUSH_URL>"
+
+		basic_auth {
+			username = "<LOKI_USER_ID>"
+			password = sys.env("GCLOUD_RW_API_KEY")
+		}
+	}
+}

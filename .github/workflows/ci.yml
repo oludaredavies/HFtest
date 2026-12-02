@@ -1,0 +1,76 @@
+# Lints every kit on each push and pull request. No secrets, no Grafana Cloud calls.
+name: ci
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+env:
+  ALLOY_VERSION: v1.22.0
+
+jobs:
+  shell-python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: |
+          command -v shellcheck >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck; }
+          git ls-files '*.sh' | xargs shellcheck
+      - name: python syntax
+        run: git ls-files '*.py' | xargs python3 -m py_compile
+
+  powershell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: PSScriptAnalyzer
+        run: |
+          PWSH=$(command -v pwsh || true)
+          if [ -z "$PWSH" ]; then
+            curl -fsSL -o /tmp/pwsh.tgz https://github.com/PowerShell/PowerShell/releases/download/v7.7.0/powershell-7.7.0-linux-x64.tar.gz
+            mkdir -p "$HOME/pwsh" && tar xzf /tmp/pwsh.tgz -C "$HOME/pwsh" && PWSH=$HOME/pwsh/pwsh
+          fi
+          "$PWSH" -NoProfile -Command '
+            Set-PSRepository PSGallery -InstallationPolicy Trusted
+            Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+            $r = Invoke-ScriptAnalyzer -Path alloy-rollout -Recurse -Severity Warning,Error
+            $r | Format-Table ScriptName, Line, RuleName, Message -AutoSize | Out-String -Width 250
+            if ($r) { exit 1 }'
+
+
+  ansible:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: ansible-lint
+        run: |
+          python3 -m venv /tmp/al && /tmp/al/bin/pip install -q ansible-lint
+          export PATH=/tmp/al/bin:$PATH
+          ansible-galaxy collection install grafana.grafana
+          cd alloy-rollout/ansible && ansible-lint alloy.yml
+
+  alloy-prometheus:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: alloy fmt
+        run: |
+          curl -fsSL -o /tmp/alloy.zip "https://github.com/grafana/alloy/releases/download/${ALLOY_VERSION}/alloy-linux-amd64.zip"
+          unzip -q /tmp/alloy.zip -d /tmp && chmod +x /tmp/alloy-linux-amd64
+          rc=0
+          for f in $(git ls-files '*.alloy'); do
+            /tmp/alloy-linux-amd64 fmt "$f" | diff -u "$f" - || { echo "::error file=$f::not alloy fmt clean"; rc=1; }
+          done
+          exit $rc
+      - name: amtool check-config
+        run: |
+          docker run --rm -v "$PWD/sms-alerting:/w:ro" --entrypoint /bin/sh prom/alertmanager:v0.28.1 \
+            -c 'touch /tmp/irm_url /tmp/adapter_token && amtool check-config /w/alertmanager.yml'
+      - name: promtool check rules
+        run: |
+          docker run --rm -v "$PWD/sms-alerting/prometheus:/w:ro" --entrypoint promtool prom/prometheus:v3.5.4 check rules /w/rules.yml
+          docker run --rm -v "$PWD/sms-alerting/prometheus:/w:ro" --entrypoint promtool prom/prometheus:v3.5.4 check config /w/prometheus.yml --syntax-only
+      - name: docker compose config
+        run: |
+          cd sms-alerting && printf 'MOCK_TOKEN=ci\nADAPTER_WEBHOOK_TOKEN=ci\n' > .env && docker compose config -q

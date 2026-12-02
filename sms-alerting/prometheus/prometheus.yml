@@ -1,0 +1,13 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["am-site:9093"]   # site-LAN alias of Alertmanager
+rule_files: [/etc/prometheus/rules.yml]
+scrape_configs:
+  - job_name: site_ups            # stand-in for the UPS SNMP metric
+    static_configs: [{targets: ["smseagle:8000"], labels: {site: site-a}}]
+  - job_name: wan_gateway         # a host only reachable over the WAN
+    static_configs: [{targets: ["wan-gw:8000"], labels: {site: site-a}}]

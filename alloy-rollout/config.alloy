@@ -1,0 +1,25 @@
+// Bootstrap config for every server, Windows and Linux. The same file everywhere.
+// It only registers the collector with Grafana Cloud Fleet Management. Fleet Management
+// then sends the real collection config (pipelines), matched on the attributes below.
+//
+// Set on each host, never in this file:
+//   GCLOUD_RW_API_KEY   Grafana Cloud access policy token (metrics:write, logs:write, fleet-management:read)
+//   ALLOY_SITE          site name, e.g. "site-a"
+// Replace the three <...> values: your stack's Fleet Management URL and stack id
+// (Connections > Collector > Fleet Management > API), and a short name for your estate.
+
+remotecfg {
+	url            = "<FLEET_MANAGEMENT_URL>"
+	id             = constants.hostname
+	poll_frequency = "60s"
+	attributes     = {
+		"os"   = constants.os,
+		"site" = sys.env("ALLOY_SITE"),
+		"org"  = "<ORG>",
+	}
+
+	basic_auth {
+		username = "<STACK_ID>"
+		password = sys.env("GCLOUD_RW_API_KEY")
+	}
+}

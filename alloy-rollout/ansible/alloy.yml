@@ -1,0 +1,25 @@
+# Alloy on Linux servers with the grafana.grafana collection's alloy role, registered with Fleet Management.
+#   ansible-galaxy collection install grafana.grafana
+#   GCLOUD_RW_API_KEY=<token> ansible-playbook -i inventory.ini alloy.yml
+# Uses ../config.alloy (the bootstrap, with your three values filled in).
+# Set alloy_site per host or per group in the inventory.
+- name: Install Grafana Alloy
+  hosts: alloy
+  become: true
+  vars:
+    alloy_version: "1.22.0"
+    alloy_user_groups: ["systemd-journal"]
+    alloy_env_file_vars:
+      GCLOUD_RW_API_KEY: "{{ lookup('ansible.builtin.env', 'GCLOUD_RW_API_KEY') }}"
+      ALLOY_SITE: "{{ alloy_site }}"
+    alloy_config: "{{ lookup('ansible.builtin.file', playbook_dir + '/../config.alloy') }}"
+  roles:
+    - grafana.grafana.alloy
+  post_tasks:
+    # The role writes /etc/default/alloy as 0644; it holds the token, so lock it to root and alloy.
+    - name: Lock the env file
+      ansible.builtin.file:
+        path: /etc/default/alloy
+        owner: root
+        group: alloy
+        mode: "0640"

@@ -1,0 +1,7 @@
+# One server per line: name, or name,site
+# Names must resolve from the box you run install-alloy.ps1 on (DNS name or IP).
+# Lines without a site use -Site.
+SITEA-APP01
+SITEA-SQL01
+SITEA-FILE01,site-a
+SITEB-APP01,site-b

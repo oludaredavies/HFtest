@@ -1,0 +1,78 @@
+// Fleet Management pipeline "<ORG>_windows_hosts". Matchers: os="windows", org="<ORG>".
+// Every Windows collector that registers gets this within one poll. Change it here once,
+// every server picks it up. The site label comes from the collector's own "site" attribute.
+// fleet-pipelines.py fills the four <...> values from your environment; to paste it in the
+// Fleet Management UI instead, replace them with your stack's Prometheus and Loki details
+// (grafana.com > your stack).
+
+prometheus.exporter.windows "host" {
+	enabled_collectors = ["cpu", "cs", "logical_disk", "memory", "net", "os", "service", "system"]
+}
+
+discovery.relabel "host" {
+	targets = prometheus.exporter.windows.host.targets
+
+	rule {
+		target_label = "job"
+		replacement  = "integrations/windows_exporter"
+	}
+
+	rule {
+		target_label = "instance"
+		replacement  = constants.hostname
+	}
+
+	rule {
+		target_label = "site"
+		replacement  = argument.attributes.value["site"]
+	}
+}
+
+prometheus.scrape "host" {
+	targets         = discovery.relabel.host.output
+	scrape_interval = "60s"
+	forward_to      = [prometheus.remote_write.cloud.receiver]
+}
+
+prometheus.remote_write "cloud" {
+	endpoint {
+		url = "<PROMETHEUS_REMOTE_WRITE_URL>"
+
+		basic_auth {
+			username = "<PROMETHEUS_USER_ID>"
+			password = sys.env("GCLOUD_RW_API_KEY")
+		}
+	}
+}
+
+loki.source.windowsevent "application" {
+	eventlog_name = "Application"
+	forward_to    = [loki.process.events.receiver]
+}
+
+loki.source.windowsevent "system" {
+	eventlog_name = "System"
+	forward_to    = [loki.process.events.receiver]
+}
+
+loki.process "events" {
+	stage.static_labels {
+		values = {
+			job      = "integrations/windows_exporter",
+			instance = constants.hostname,
+			site     = argument.attributes.value["site"],
+		}
+	}
+	forward_to = [loki.write.cloud.receiver]
+}
+
+loki.write "cloud" {
+	endpoint {
+		url = "<LOKI_PUSH_URL>"
+
+		basic_auth {
+			username = "<LOKI_USER_ID>"
+			password = sys.env("GCLOUD_RW_API_KEY")
+		}
+	}
+}
